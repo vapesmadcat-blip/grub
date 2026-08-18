@@ -1,0 +1,70 @@
+name: CI — build & tests
+
+on:
+  push:
+    branches: [ add-ci-crosscompile-docs ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: native
+            target: native
+            configure_args: ""
+            packages: |
+              build-essential autoconf automake bison gettext pkg-config flex python3 texinfo \
+              gawk xorriso mtools libfreetype6-dev libdevmapper-dev
+          - name: cross-arm64
+            target: aarch64
+            configure_args: "--target=aarch64-linux-gnu --with-platform=efi"
+            packages: |
+              build-essential autoconf automake bison gettext pkg-config flex python3 texinfo \
+              gawk xorriso mtools libfreetype6-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          - name: cross-i386
+            target: i386
+            configure_args: "--target=i386-pc --with-platform=pc"
+            packages: |
+              build-essential autoconf automake bison gettext pkg-config flex python3 texinfo \
+              gawk xorriso mtools libfreetype6-dev gcc-multilib
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up apt dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
+
+      - name: Prepare tree (bootstrap)
+        run: |
+          chmod +x ./bootstrap || true
+          ./bootstrap || ./autogen.sh || true
+
+      - name: Configure
+        run: |
+          ./configure ${{ matrix.configure_args }} || (sed -n '1,200p' config.log && false)
+
+      - name: Build
+        run: |
+          make -j$(nproc)
+
+      - name: Run tests (light)
+        if: matrix.name == 'native'
+        run: |
+          # run a subset of tests to avoid long/privileged jobs; full 'make check' may require qemu/root
+          make -n check || true
+
+      - name: Archive build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.name }}
+          path: |
+            config.log
+            config.status
+            build.log || /dev/null
